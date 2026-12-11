@@ -459,6 +459,8 @@ A massive thank you to the following projects:
 
 Your work was invaluable in getting this archive created and the Pronto codes validated (hopefully).
 
+If this archive saved you some time, you can [buy me a coffee](https://buymeacoffee.com/pickysysadmin).
+
 ## Licence
 
 My contributions to this archive, the Pronto conversions, the schema, and the
