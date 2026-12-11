@@ -1,5 +1,7 @@
 # Logitech Harmony IR archive
 
+For the story behind this archive, see my blog post: [Logitech Harmony IR code and protocol archive](https://www.pickysysadmin.ca/2026/08/29/logitech-harmony-ir-code-and-protocol-archive/).
+
 ## AI Disclaimer
 
 I heavily used AI in creating this archive.
