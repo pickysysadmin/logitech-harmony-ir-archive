@@ -72,6 +72,28 @@
     border:1px solid var(--accent); border-radius:5px; background:var(--hi);
     color:var(--fg); display:block; }
   .local code { background:var(--hi); padding:1px 4px; border-radius:3px; }
+  button.action { font:inherit; font-size:12.5px; padding:3px 10px; cursor:pointer;
+    border:1px solid var(--accent); border-radius:5px; background:var(--hi);
+    color:var(--fg); }
+  dialog.export { width:min(860px, 94vw); max-height:90vh; padding:0;
+    border:1px solid var(--line); border-radius:8px; background:var(--panel);
+    color:var(--fg); }
+  dialog.export::backdrop { background:rgba(0,0,0,.45); }
+  dialog.export .in { padding:14px 16px 16px; display:flex; flex-direction:column;
+                      gap:10px; max-height:90vh; }
+  dialog.export h3 { margin:0; font-size:15px; }
+  dialog.export p { margin:0; font-size:12.5px; color:var(--dim); }
+  dialog.export fieldset { border:0; margin:0; padding:0; display:flex;
+                           flex-direction:column; gap:3px; font-size:13px; }
+  dialog.export textarea { width:100%; min-height:240px; flex:1; resize:vertical;
+    font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size:11.5px; padding:8px; border:1px solid var(--line); border-radius:5px;
+    background:var(--bg); color:var(--fg); white-space:pre; }
+  dialog.export .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  dialog.export .sum { font-size:12.5px; }
+  dialog.export details { font-size:12.5px; color:var(--dim); max-height:150px;
+                          overflow:auto; }
+  dialog.export details ul { margin:4px 0 0; padding-left:18px; }
 </style>
 </head>
 <body>
@@ -248,6 +270,9 @@ async function pickModel(d) {
     const cs = await getJSON(dev.codeset);
     head.append(el("span", cs.commands.length + " commands", "sub"));
     head.append(pathRef(dev.codeset));
+    const exp = el("button", "Export for Harmony Hub Control…", "action");
+    exp.onclick = () => openExport(dev, cs.commands);
+    head.append(exp);
     body.append(commandTable(cs.commands));
   } catch (e) { fail(body, e); }
 }
@@ -296,6 +321,189 @@ function copy(btn, text) {
     const ta = el("textarea"); ta.value = text; document.body.append(ta);
     ta.select(); done(document.execCommand("copy")); ta.remove();
   }
+}
+
+/* ---------------------------------------------------------------- export
+   Paste text for Harmony Hub Control (github.com/schlambos/harmony-hub-control),
+   Import codes → Paste. Its importer takes `name|keycode|<Harmony keycode>` and
+   `name|raw|F<freqHex>P<markHex>S<spaceHex>…` lines (see bulk_import_irdb_commands
+   in its routes_ir.c and parseIrdbLines/rowsToImportPayload in its web UI).
+
+   IRDB CSV is not used: it holds only protocol/device/subdevice/function, the hub
+   only converts NEC-family rows, and every command here already has the exact
+   Harmony keycode and a Pronto rendering, which lose nothing. */
+
+/* Protocols every hub has without a Harmony config (BUILTIN_PROTOCOLS). The hub
+   compares the keycode's own spelling of the name, case-sensitively. */
+const HUB_BUILTIN = new Set(["Toshiba 32 Bit", "Sony 15 Bit", "Sony 20 Bit",
+  "Saitek 11 Bit", "MemorexO1 32 Bit", "Samsung 16 and 20 Bit"]);
+const HUB_MAX_LINES = 1024;           // MAX_IR_BATCH_COMMANDS: rows per paste
+const HUB_MAX_RAW = 4096;             // safe_raw_import_value
+const HUB_MAX_NAME = 96;              // safeName() in the web UI trims to this
+
+function keycodeProtocol(kc) {
+  const m = /^G:([^:]+):/.exec(kc || "");
+  return m ? m[1] : null;
+}
+
+/* Pronto (0000) → Harmony raw, the same way the importer converts a pasted
+   Pronto: the once burst, or the repeat burst when there is no once burst. The
+   hub loops the whole raw code while the key is held. Returns {raw} or {why}. */
+function prontoToHubRaw(hex) {
+  const w = String(hex || "").trim().split(/\s+/).map(x => parseInt(x, 16));
+  if (w.length < 8 || w.some(x => !Number.isFinite(x)) || w[0] !== 0)
+    return {why: "no learned-format Pronto"};
+  const unit = (w[1] || 1) * 0.241246;
+  const hz = Math.round(1000000 / unit);
+  /* The hub clamps the carrier to 10–60 kHz, which would send a wrong signal. */
+  if (hz < 10000 || hz > 60000)
+    return {why: "carrier " + (hz / 1000).toFixed(1) + " kHz is outside the hub's 10–60 kHz"};
+  const pairs = w[2] || w[3] || 0;
+  const vals = w.slice(4, 4 + pairs * 2)
+                .map(x => Math.max(1, Math.min(0xfffff, Math.round(x * unit))));
+  if (vals.length === 3) vals.push(100000);
+  if (vals.length < 4) return {why: "signal too short"};
+  let raw = "F" + hz.toString(16).toUpperCase();
+  vals.forEach((v, i) => { raw += (i % 2 ? "S" : "P") + v.toString(16).toUpperCase(); });
+  if (raw.length > HUB_MAX_RAW)
+    return {why: "raw timing is " + raw.length + " characters, the hub takes " + HUB_MAX_RAW};
+  return {raw};
+}
+
+/* The importer replaces | " \ and line breaks with spaces and trims to 96
+   characters; the hub then skips a name the device already has. Do the same
+   here and number repeats, so that no command vanishes as a duplicate. */
+function hubName(name, used) {
+  let n = String(name || "Command").replace(/[|"\r\n\\\x00-\x1f\x7f]/g, " ")
+            .replace(/\s+/g, " ").trim().slice(0, HUB_MAX_NAME) || "Command";
+  if (used.has(n)) {
+    let i = 2;
+    while (used.has(n.slice(0, HUB_MAX_NAME - String(i).length - 1) + " " + i)) i++;
+    n = n.slice(0, HUB_MAX_NAME - String(i).length - 1) + " " + i;
+  }
+  used.add(n);
+  return n;
+}
+
+/* mode: "auto" — keycode for the hub's built-in protocols, raw for the rest;
+         "raw"  — raw for everything;
+         "keycode" — keycode for everything (for a hub that already has the
+                     protocols, e.g. from a restored Harmony config). */
+function hubExport(cmds, mode) {
+  const used = new Set(), lines = [], skipped = [];
+  let nKey = 0, nRaw = 0, renamed = 0;
+  cmds.forEach(c => {
+    const proto = keycodeProtocol(c.keycode);
+    const wantKey = mode === "keycode" || (mode === "auto" && HUB_BUILTIN.has(proto));
+    let line = null;
+    if (wantKey) {
+      if (!proto) { skipped.push([c.name, "keycode is malformed"]); return; }
+      line = ["keycode", c.keycode];
+    } else {
+      if (!c.pronto) {
+        skipped.push([c.name, (c.protocol || "this protocol")
+                      + " is not infrared, or its keycode is corrupt"]);
+        return;
+      }
+      const r = prontoToHubRaw(c.pronto);
+      if (!r.raw) { skipped.push([c.name, r.why]); return; }
+      line = ["raw", r.raw];
+    }
+    const n = hubName(c.name, used);
+    if (n !== c.name) renamed++;
+    lines.push(n + "|" + line[0] + "|" + line[1]);
+    if (line[0] === "raw") nRaw++; else nKey++;
+  });
+  return {lines, skipped, nKey, nRaw, renamed};
+}
+
+let EXPORT_DLG = null;
+function openExport(dev, cmds) {
+  if (!EXPORT_DLG) {
+    EXPORT_DLG = el("dialog", null, "export");
+    document.body.append(EXPORT_DLG);
+    EXPORT_DLG.addEventListener("click", e => {          // click on the backdrop
+      if (e.target === EXPORT_DLG) EXPORT_DLG.close();
+    });
+  }
+  const d = EXPORT_DLG;
+  const inner = el("div", null, "in");
+  inner.append(el("h3", "Export " + dev.manufacturer + " " + dev.model
+                         + " for Harmony Hub Control"));
+  const intro = el("p");
+  intro.append("In Harmony Hub Control, open the device, choose ",
+               el("b", "Import codes → Paste"),
+               ", paste this text and press Import. Each line is ",
+               el("code", "name|keycode|…"), " or ", el("code", "name|raw|…"), ".");
+  inner.append(intro);
+
+  const fs = el("fieldset");
+  const modes = [
+    ["auto", "Auto: Harmony keycode for protocols every hub has built in ("
+             + [...HUB_BUILTIN].join(", ") + "), raw timing for the rest"],
+    ["raw", "Raw timing for every command: works on any hub"],
+    ["keycode", "Harmony keycode for every command: only for a hub that already "
+                + "has these protocols (the hub refuses the rest)"],
+  ];
+  const radios = modes.map(([v, label], i) => {
+    const lab = el("label");
+    const r = el("input"); r.type = "radio"; r.name = "export-mode"; r.value = v;
+    r.checked = i === 0;
+    lab.append(r, " " + label);
+    fs.append(lab);
+    return r;
+  });
+  inner.append(fs);
+
+  const ta = el("textarea"); ta.readOnly = true; ta.spellcheck = false;
+  const sum = el("div", null, "sum");
+  const skip = el("details");
+  const row = el("div", null, "row");
+  const cp = el("button", "copy", "action");
+  const dl = el("button", "download .txt", "action");
+  const close = el("button", "close", "action");
+  close.style.marginLeft = "auto";
+  row.append(cp, dl, sum, close);
+  inner.append(ta, row, skip);
+
+  const fileBase = (dev.manufacturer + "_" + dev.model).replace(/[^A-Za-z0-9._-]+/g, "_");
+  let text = "";
+  function render() {
+    const mode = radios.find(r => r.checked).value;
+    const x = hubExport(cmds, mode);
+    text = x.lines.join("\n");
+    ta.value = text;
+    const parts = [x.lines.length + " of " + cmds.length + " commands",
+                   x.nKey + " keycode", x.nRaw + " raw"];
+    if (x.renamed) parts.push(x.renamed + " renamed");
+    sum.textContent = parts.join(" · ");
+    if (x.lines.length > HUB_MAX_LINES)
+      sum.textContent += ". The hub takes " + HUB_MAX_LINES
+                         + " lines per paste: paste the rest in a second go.";
+    skip.replaceChildren();
+    skip.hidden = !x.skipped.length;
+    if (x.skipped.length) {
+      skip.append(el("summary", x.skipped.length + " left out"));
+      const ul = el("ul");
+      x.skipped.forEach(([n, why]) => ul.append(el("li", (n || "(unnamed)") + ": " + why)));
+      skip.append(ul);
+    }
+    cp.disabled = dl.disabled = !text;
+  }
+  radios.forEach(r => { r.onchange = render; });
+  cp.onclick = () => copy(cp, text);
+  dl.onclick = () => {
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([text + "\n"], {type: "text/plain"}));
+    a.download = fileBase + ".harmony-hub-control.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  close.onclick = () => d.close();
+  render();
+  d.replaceChildren(inner);
+  if (!d.open) d.showModal();
+  ta.scrollTop = 0;
 }
 
 /* ---------------------------------------------------------------- protocols */

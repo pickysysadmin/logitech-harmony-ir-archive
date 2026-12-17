@@ -63,6 +63,13 @@ not. In any browser, you can instead serve the folder and open it over `http://`
 python3 -m http.server 8000     # or any static file server, run from the archive root
 ```
 
+A device's page has an **Export for Harmony Hub Control…** button. It writes the
+device's commands as text for the **Import codes → Paste** box of
+[Harmony Hub Control](https://github.com/schlambos/harmony-hub-control): a
+`name|keycode|…` line for protocols every hub has built in, and a `name|raw|…` timing
+line converted from the Pronto code for the rest. Commands the hub cannot send, such
+as carriers outside 10–60 kHz or network-only commands, are listed with the reason.
+
 **By hand.**
 
 ```sh
