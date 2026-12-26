@@ -1,0 +1,65 @@
+name: Missing device
+description: Logitech's Harmony database has a device, or commands for it, that this archive doesn't.
+title: "Missing device: <manufacturer> <model>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This archive only mirrors what Logitech holds, so this form is for devices **Logitech has** and the archive is missing. Codes you captured or learned yourself are out of scope. [CONTRIBUTING.md](https://github.com/pickysysadmin/logitech-harmony-ir-archive/blob/main/CONTRIBUTING.md) lists projects that accept them.
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What's missing?
+      options:
+        - The whole device
+        - The device is listed, but has no commands
+        - The device is listed, but some commands are missing
+    validations:
+      required: true
+  - type: input
+    id: manufacturer
+    attributes:
+      label: Manufacturer
+      description: Spelled the way Logitech spells it, if you know.
+      placeholder: Yamaha
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The device's model number, not the remote's. Spelled the way Logitech spells it, if you know.
+      placeholder: RX-V871
+    validations:
+      required: true
+  - type: input
+    id: device-type
+    attributes:
+      label: Type of device
+      placeholder: AV receiver
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where did you see that Logitech has it?
+      description: "The compatibility list is at https://support.myharmony.com/en-us/compatibility"
+      multiple: true
+      options:
+        - Logitech's compatibility list
+        - The Harmony app or MyHarmony software
+        - It's set up on my own Harmony remote or hub
+        - Somewhere else (explain below)
+        - I couldn't confirm it
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: Screenshots of Logitech's listing, other names the device goes by, or the names of the missing commands. Please remove account details, such as your email address, from screenshots.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the current archive, including other spellings of the name.
+          required: true
